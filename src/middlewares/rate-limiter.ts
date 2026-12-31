@@ -1,0 +1,16 @@
+import rateLimit from 'express-rate-limit';
+import { env } from '../config/env';
+import { sendError } from '../utils/api-response';
+
+export const rateLimiter = rateLimit({
+  windowMs: env.RATE_LIMIT_WINDOW_MS,
+  limit: env.RATE_LIMIT_MAX_REQUESTS,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  skip: () => env.isTest,
+  handler: (req, res) => {
+    sendError(res, 429, 'TOO_MANY_REQUESTS', 'Too many requests, please try again later', {
+      requestId: req.requestId,
+    });
+  },
+});
