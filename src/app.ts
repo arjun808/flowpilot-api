@@ -7,7 +7,7 @@ import { notFoundHandler } from './middlewares/not-found';
 import { rateLimiter } from './middlewares/rate-limiter';
 import { requestLogger } from './middlewares/request-logger';
 import { apiRouter } from './routes';
-
+import authRoutes from './modules/auth/routes/auth.routes';
 export function createApp(): Express {
   const app = express();
 
@@ -26,9 +26,9 @@ export function createApp(): Express {
   app.use(express.urlencoded({ extended: true, limit: env.BODY_LIMIT }));
 
   app.use(env.API_PREFIX, rateLimiter, apiRouter);
+  app.use('/api/v1/auth', authRoutes);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
-
   return app;
 }

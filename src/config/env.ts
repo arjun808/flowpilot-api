@@ -30,6 +30,8 @@ const envSchema = z
       }),
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).optional(),
     MONGODB_URI: mongoUriSchema.optional(),
+    JWT_ACCESS_SECRET: z.string().min(32),
+    JWT_REFRESH_SECRET: z.string().min(32),
     CORS_ORIGINS: z
       .string()
       .default('*')
