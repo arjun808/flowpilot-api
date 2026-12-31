@@ -1,6 +1,6 @@
-import type { Request, Response, NextFunction } from 'express';
-import { loginSchema, registerSchema } from '../schemas/auth.schema';
-import { loginUser, registerUser } from '../service/auth.service';
+import type { Request, Response, NextFunction, RequestHandler } from 'express';
+import { loginSchema, refreshSchema, registerSchema } from '../schemas/auth.schema';
+import { loginUser, refreshTokens, registerUser } from '../service/auth.service';
 
 
 export async function register(
@@ -39,3 +39,15 @@ export async function login(
     next(error);
   }
 }
+
+
+export const refresh: RequestHandler = async (req, res, next) => {
+  try {
+    const { refreshToken } = refreshSchema.parse(req.body);
+    const tokens = await refreshTokens(refreshToken);
+
+    res.status(200).json({ success: true, data: tokens });
+  } catch (error) {
+    next(error);
+  }
+};

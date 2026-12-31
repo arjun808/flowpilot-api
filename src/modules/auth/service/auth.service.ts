@@ -5,7 +5,7 @@ import { UnauthorizedError } from '../../../errors/api-error';
 import jwt from 'jsonwebtoken';
 import { env } from '../../../config/env';
 import { SessionModel } from '../models/session.model';
-import { Types } from 'mongoose';
+import { isValidObjectId, Types } from 'mongoose';
 import { createHash, randomUUID } from 'crypto';
 
 export async function registerUser(input: RegisterInput) {
@@ -67,4 +67,94 @@ await SessionModel.create({
 });
 
 return { accessToken, refreshToken };
+}
+
+
+export async function refreshTokens(refreshToken: string) {
+  let payload: jwt.JwtPayload;
+
+  try {
+    const decoded = jwt.verify(
+      refreshToken,
+      env.JWT_REFRESH_SECRET,
+      { algorithms: ['HS256'] }
+    );
+
+    if (typeof decoded === 'string') {
+      throw new Error('Invalid payload');
+    }
+
+    payload = decoded;
+  } catch {
+    throw new UnauthorizedError('Invalid refresh token');
+  }
+
+  const { sub: userId, sid } = payload;
+
+  if (
+    typeof userId !== 'string' ||
+    typeof sid !== 'string' ||
+    !isValidObjectId(userId) ||
+    !isValidObjectId(sid)
+  ) {
+    throw new UnauthorizedError('Invalid refresh token');
+  }
+
+  const user = await UserModel.findById(userId);
+
+  if (!user) {
+    throw new UnauthorizedError('User not found');
+  }
+
+  const oldHash = createHash('sha256')
+    .update(refreshToken).digest('hex');
+
+  const newRefreshToken = jwt.sign(
+    { sid },
+    env.JWT_REFRESH_SECRET,
+    {
+      subject: userId,
+      jwtid: randomUUID(),
+      expiresIn: '7d',
+      algorithm: 'HS256'
+    }
+  );
+
+  const newHash = createHash('sha256')
+    .update(newRefreshToken).digest('hex');
+
+  const session = await SessionModel.findOneAndUpdate(
+    {
+      _id: sid,
+      userId,
+      refreshTokenHash: oldHash,
+      revokedAt: null,
+      expiresAt: { $gt: new Date() }
+    },
+    {
+      $set: {
+        refreshTokenHash: newHash,
+        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
+      }
+    }
+  );
+
+  if (!session) {
+    throw new UnauthorizedError('Invalid or expired session');
+  }
+
+  const accessToken = jwt.sign(
+    { role: user.role, sid },
+    env.JWT_ACCESS_SECRET,
+    {
+      subject: userId,
+      expiresIn: '15m',
+      algorithm: 'HS256'
+    }
+  );
+
+  return {
+    accessToken,
+    refreshToken: newRefreshToken
+  };
 }

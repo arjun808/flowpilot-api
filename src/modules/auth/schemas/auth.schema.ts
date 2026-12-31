@@ -20,3 +20,8 @@ export const loginSchema = z.object({
 }).strict();
 
 export type LoginInput = z.infer<typeof loginSchema>;
+
+
+export const refreshSchema = z.object({
+  refreshToken: z.string().min(1).max(4096)
+}).strict();
