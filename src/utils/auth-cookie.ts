@@ -5,7 +5,7 @@ const cookieOptions: CookieOptions = {
   httpOnly: true,
   secure: env.isProduction,
   sameSite: 'lax',
-  path: '/api/v1/auth',
+  path: env.API_PREFIX + '/auth',
 };
 
 export function setRefreshCookie(res: Response, token: string) {

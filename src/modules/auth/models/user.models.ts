@@ -1,4 +1,5 @@
-import { Schema, model, InferSchemaType } from 'mongoose';
+import type { InferSchemaType } from 'mongoose';
+import { Schema, model } from 'mongoose';
 import { UserRole } from '../../../types/enums';
 
 const userSchema = new Schema(

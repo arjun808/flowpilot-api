@@ -1,4 +1,5 @@
-import { Schema, model, InferSchemaType } from 'mongoose';
+import type { InferSchemaType } from 'mongoose';
+import { Schema, model } from 'mongoose';
 
 const sessionSchema = new Schema(
   {

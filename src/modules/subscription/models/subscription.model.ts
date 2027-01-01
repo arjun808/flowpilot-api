@@ -3,6 +3,7 @@ import { PlanType, SubscriptionStatus } from '../../../types/enums';
 
 export interface ISubscription {
   userId: Types.ObjectId;
+  websiteRevision: number;
   plan: PlanType;
   status: SubscriptionStatus;
   currentPeriodStart: Date;
@@ -17,6 +18,7 @@ const subscriptionSchema = new Schema<ISubscription>(
       required: true,
       unique: true,
     },
+    websiteRevision: { type: Number, default: 0 },
     plan: {
       type: String,
       enum: Object.values(PlanType),

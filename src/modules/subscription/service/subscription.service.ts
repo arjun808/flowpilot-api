@@ -5,6 +5,7 @@ import { SubscriptionModel } from '../models/subscription.model';
 import { PaymentModel } from '../models/payment.model';
 import { razorpay } from '../../../config/razorpay';
 import { env } from '../../../config/env';
+import { enforceWebsiteLimit } from '../../website/utils/enforce-website-limit';
 
 export async function getSubscription(userId: string) {
   const subscription = await SubscriptionModel.findOneAndUpdate(
@@ -16,15 +17,15 @@ export async function getSubscription(userId: string) {
         status: SubscriptionStatus.ACTIVE,
       },
     },
-    { upsert: true, new: true, setDefaultsOnInsert: true }
+    { upsert: true, new: true, setDefaultsOnInsert: true },
   );
 
-  const expired = subscription.currentPeriodEnd !== null &&
-    subscription.currentPeriodEnd <= new Date();
+  const paidActive =
+    subscription.status === SubscriptionStatus.ACTIVE &&
+    subscription.currentPeriodEnd &&
+    subscription.currentPeriodEnd > new Date();
 
-  const plan = subscription.status === SubscriptionStatus.ACTIVE && !expired
-    ? subscription.plan
-    : PlanType.FREE;
+  const plan = paidActive ? subscription.plan : PlanType.FREE;
 
   return {
     plan,
@@ -34,10 +35,7 @@ export async function getSubscription(userId: string) {
   };
 }
 
-export async function createPaymentOrder(
-  userId: string,
-  plan: PlanType.PRO | PlanType.BUSINESS
-) {
+export async function createPaymentOrder(userId: string, plan: PlanType.PRO | PlanType.BUSINESS) {
   const amount = PLANS[plan].priceInPaise;
   const paymentId = new Types.ObjectId();
 
@@ -79,15 +77,12 @@ export async function handleCapturedPayment(data: {
         razorpayOrderId: data.orderId,
       }).session(session);
 
-      // Ignore payments belonging to other integrations.
       if (!payment) return;
 
-      if (payment.amount !== data.amount ||
-          payment.currency !== data.currency) {
+      if (payment.amount !== data.amount || payment.currency !== data.currency) {
         throw new Error('Payment amount or currency mismatch');
       }
 
-      // Idempotency: repeated webhook must not extend access.
       if (payment.status === 'paid') return;
 
       payment.status = 'paid';
@@ -95,9 +90,7 @@ export async function handleCapturedPayment(data: {
       await payment.save({ session });
 
       const now = new Date();
-      const expiresAt = new Date(
-        now.getTime() + 30 * 24 * 60 * 60 * 1000
-      );
+      const expiresAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
 
       await SubscriptionModel.findOneAndUpdate(
         { userId: payment.userId },
@@ -109,26 +102,41 @@ export async function handleCapturedPayment(data: {
             currentPeriodEnd: expiresAt,
           },
         },
-        { session, upsert: true, new: true }
+        { session, upsert: true, new: true },
       );
+
+      await enforceWebsiteLimit(String(payment.userId), PLANS[payment.plan], session);
     });
   } finally {
     await session.endSession();
   }
 }
+
 export async function downgradeToFree(userId: string) {
-  await SubscriptionModel.findOneAndUpdate(
-    { userId },
-    {
-      $set: {
-        plan: PlanType.FREE,
-        status: SubscriptionStatus.ACTIVE,
-        currentPeriodStart: new Date(),
-        currentPeriodEnd: null,
-      },
-    },
-    { upsert: true, new: true }
-  );
+  const session = await mongoose.startSession();
+
+  try {
+    await session.withTransaction(async () => {
+      const now = new Date();
+
+      await SubscriptionModel.findOneAndUpdate(
+        { userId },
+        {
+          $set: {
+            plan: PlanType.FREE,
+            status: SubscriptionStatus.ACTIVE,
+            currentPeriodStart: now,
+            currentPeriodEnd: null,
+          },
+        },
+        { session, upsert: true, new: true },
+      );
+
+      await enforceWebsiteLimit(userId, PLANS.free, session);
+    });
+  } finally {
+    await session.endSession();
+  }
 
   return getSubscription(userId);
 }
