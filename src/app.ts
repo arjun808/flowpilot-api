@@ -8,6 +8,7 @@ import { rateLimiter } from './middlewares/rate-limiter';
 import { requestLogger } from './middlewares/request-logger';
 import { apiRouter } from './routes';
 import authRoutes from './modules/auth/routes/auth.routes';
+import cookieParser from 'cookie-parser';
 export function createApp(): Express {
   const app = express();
 
@@ -16,6 +17,7 @@ export function createApp(): Express {
 
   app.use(requestLogger);
   app.use(helmet());
+  app.use(cookieParser());
   app.use(
     cors({
       origin: env.CORS_ORIGINS.includes('*') ? true : env.CORS_ORIGINS,

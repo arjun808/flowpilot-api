@@ -5,8 +5,8 @@ import { UnauthorizedError } from '../../../errors/api-error';
 import jwt from 'jsonwebtoken';
 import { env } from '../../../config/env';
 import { SessionModel } from '../models/session.model';
-import { isValidObjectId, Types } from 'mongoose';
-import { createHash, randomUUID } from 'crypto';
+import mongoose, { isValidObjectId, Types } from 'mongoose';
+import { createHash, randomBytes, randomUUID } from 'crypto';
 
 export async function registerUser(input: RegisterInput) {
   const passwordHash = await bcrypt.hash(input.password, 12);
@@ -157,4 +157,90 @@ export async function refreshTokens(refreshToken: string) {
     accessToken,
     refreshToken: newRefreshToken
   };
+}
+export async function createPasswordResetToken(email: string) {
+  const token = randomBytes(32).toString('hex');
+
+  const tokenHash = createHash('sha256')
+    .update(token)
+    .digest('hex');
+
+  const user = await UserModel.findOneAndUpdate(
+    { email: email.trim().toLowerCase() },
+    {
+      $set: {
+        passwordResetTokenHash: tokenHash,
+        passwordResetExpiresAt: new Date(
+          Date.now() + 15 * 60 * 1000
+        ),
+      },
+    },
+    { new: true }
+  );
+
+  if (!user) {
+    return null;
+  }
+
+  return { email: user.email, token };
+}
+
+
+export async function logoutUser(
+  userId: string,
+  sessionId: string
+) {
+  await SessionModel.updateOne(
+    {
+      _id: sessionId,
+      userId,
+      revokedAt: null,
+    },
+    {
+      $set: { revokedAt: new Date() },
+    }
+  );
+}
+
+export async function resetPassword(
+  token: string,
+  newPassword: string
+): Promise<void> {
+  const tokenHash = createHash('sha256')
+    .update(token)
+    .digest('hex');
+
+  const passwordHash = await bcrypt.hash(newPassword, 12);
+  const session = await mongoose.startSession();
+
+  try {
+    await session.withTransaction(async () => {
+      const user = await UserModel.findOneAndUpdate(
+        {
+          passwordResetTokenHash: tokenHash,
+          passwordResetExpiresAt: { $gt: new Date() },
+        },
+        {
+          $set: { passwordHash },
+          $unset: {
+            passwordResetTokenHash: '',
+            passwordResetExpiresAt: '',
+          },
+        },
+        { new: true, session }
+      );
+
+      if (!user) {
+        throw new UnauthorizedError('Invalid or expired reset token');
+      }
+
+      await SessionModel.updateMany(
+        { userId: user._id, revokedAt: null },
+        { $set: { revokedAt: new Date() } },
+        { session }
+      );
+    });
+  } finally {
+    await session.endSession();
+  }
 }
