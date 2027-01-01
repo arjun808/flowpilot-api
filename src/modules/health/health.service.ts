@@ -1,12 +1,12 @@
-import type { DatabaseStatus } from '../../config/database';
 import { env } from '../../config/env';
+import { DatabaseStatus, HealthState } from '../../types/enums';
 import {
   type HealthRepository,
   healthRepository as defaultHealthRepository,
 } from './health.repository';
 
 export interface HealthStatus {
-  status: 'ok' | 'degraded';
+  status: HealthState;
   service: string;
   environment: string;
   uptimeSeconds: number;
@@ -23,7 +23,7 @@ export class HealthService {
     const dbStatus = this.repository.getDatabaseStatus();
 
     return {
-      status: dbStatus === 'connected' ? 'ok' : 'degraded',
+      status: dbStatus === DatabaseStatus.CONNECTED ? HealthState.OK : HealthState.DEGRADED,
       service: 'flowpilot-api',
       environment: env.NODE_ENV,
       uptimeSeconds: Math.floor(process.uptime()),

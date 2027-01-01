@@ -1,12 +1,13 @@
 import request from 'supertest';
 import { createApp } from '../src/app';
 import { healthRepository } from '../src/modules/health/health.repository';
+import { DatabaseStatus, HealthState, NodeEnv } from '../src/types/enums';
 
 const app = createApp();
 
 describe('GET /api/v1/health', () => {
   it('returns health status with consistent response format and request ID', async () => {
-    jest.spyOn(healthRepository, 'getDatabaseStatus').mockReturnValue('connected');
+    jest.spyOn(healthRepository, 'getDatabaseStatus').mockReturnValue(DatabaseStatus.CONNECTED);
 
     const res = await request(app).get('/api/v1/health');
 
@@ -16,11 +17,11 @@ describe('GET /api/v1/health', () => {
       success: true,
       message: 'Service is healthy',
       data: {
-        status: 'ok',
+        status: HealthState.OK,
         service: 'flowpilot-api',
-        environment: 'test',
+        environment: NodeEnv.TEST,
         database: {
-          status: 'connected',
+          status: DatabaseStatus.CONNECTED,
         },
       },
     });
@@ -29,7 +30,7 @@ describe('GET /api/v1/health', () => {
   });
 
   it('reports degraded status when database is disconnected', async () => {
-    jest.spyOn(healthRepository, 'getDatabaseStatus').mockReturnValue('disconnected');
+    jest.spyOn(healthRepository, 'getDatabaseStatus').mockReturnValue(DatabaseStatus.DISCONNECTED);
 
     const res = await request(app).get('/api/v1/health');
 
@@ -38,9 +39,9 @@ describe('GET /api/v1/health', () => {
       success: true,
       message: 'Service is degraded',
       data: {
-        status: 'degraded',
+        status: HealthState.DEGRADED,
         database: {
-          status: 'disconnected',
+          status: DatabaseStatus.DISCONNECTED,
         },
       },
     });

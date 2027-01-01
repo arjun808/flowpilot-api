@@ -7,23 +7,45 @@ import { env } from '../../../config/env';
 import { SessionModel } from '../models/session.model';
 import mongoose, { isValidObjectId, Types } from 'mongoose';
 import { createHash, randomBytes, randomUUID } from 'crypto';
+import { PlanType, SubscriptionStatus, UserRole } from '../../../types/enums';
+import { SubscriptionModel } from '../../subscription/models/subscription.model';
 
 export async function registerUser(input: RegisterInput) {
   const passwordHash = await bcrypt.hash(input.password, 12);
+  const session = await mongoose.startSession();
 
-  const user = await UserModel.create({
-    name: input.name,
-    email: input.email,
-    passwordHash,
-    role: 'user',
-  });
+  try {
+    const user = await session.withTransaction(async () => {
+      const newUser = new UserModel({
+        name: input.name,
+        email: input.email,
+        passwordHash,
+        role: UserRole.USER,
+      });
 
-  return {
-    id: user.id,
-    name: user.name,
-    email: user.email,
-    role: user.role,
-  };
+      await newUser.save({ session });
+
+      await SubscriptionModel.create(
+        [{
+          userId: newUser._id,
+          plan: PlanType.FREE,
+          status: SubscriptionStatus.ACTIVE,
+        }],
+        { session }
+      );
+
+      return newUser;
+    });
+
+    return {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+    };
+  } finally {
+    await session.endSession();
+  }
 }
 
 

@@ -1,5 +1,6 @@
 import dotenv from 'dotenv';
 import { z } from 'zod';
+import { LogLevel, NodeEnv } from '../types/enums';
 
 dotenv.config();
 
@@ -17,7 +18,7 @@ const mongoUriSchema = z
 
 const envSchema = z
   .object({
-    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    NODE_ENV: z.nativeEnum(NodeEnv).default(NodeEnv.DEVELOPMENT),
     HOST: z.string().min(1).default('0.0.0.0'),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     API_PREFIX: z
@@ -28,11 +29,14 @@ const envSchema = z
         const normalized = value.startsWith('/') ? value : `/${value}`;
         return normalized.length > 1 ? normalized.replace(/\/+$/, '') : normalized;
       }),
-    LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).optional(),
+    LOG_LEVEL: z.nativeEnum(LogLevel).optional(),
     MONGODB_URI: mongoUriSchema.optional(),
     JWT_ACCESS_SECRET: z.string().min(32),
     JWT_REFRESH_SECRET: z.string().min(32),
+    RAZORPAY_KEY_ID: z.string().startsWith('rzp_test_'),
+RAZORPAY_KEY_SECRET: z.string().min(1),
     BREVO_API_KEY: z.string().min(1),
+    RAZORPAY_WEBHOOK_SECRET: z.string().min(32),
 EMAIL_FROM: z.string().email(),
 FRONTEND_URL: z.string().url(),
     CORS_ORIGINS: z
@@ -55,7 +59,7 @@ FRONTEND_URL: z.string().url(),
     SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
   })
   .superRefine((data, ctx) => {
-    if (data.NODE_ENV === 'production' && !data.MONGODB_URI) {
+    if (data.NODE_ENV === NodeEnv.PRODUCTION && !data.MONGODB_URI) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['MONGODB_URI'],
@@ -79,15 +83,19 @@ export const env = {
   ...raw,
   MONGODB_URI:
     raw.MONGODB_URI ??
-    (raw.NODE_ENV === 'test'
+    (raw.NODE_ENV === NodeEnv.TEST
       ? 'mongodb://127.0.0.1:27017/flowpilot_test'
       : 'mongodb://127.0.0.1:27017/flowpilot'),
   LOG_LEVEL:
     raw.LOG_LEVEL ??
-    (raw.NODE_ENV === 'test' ? 'silent' : raw.NODE_ENV === 'production' ? 'info' : 'debug'),
-  isProduction: raw.NODE_ENV === 'production',
-  isDevelopment: raw.NODE_ENV === 'development',
-  isTest: raw.NODE_ENV === 'test',
+    (raw.NODE_ENV === NodeEnv.TEST
+      ? LogLevel.SILENT
+      : raw.NODE_ENV === NodeEnv.PRODUCTION
+        ? LogLevel.INFO
+        : LogLevel.DEBUG),
+  isProduction: raw.NODE_ENV === NodeEnv.PRODUCTION,
+  isDevelopment: raw.NODE_ENV === NodeEnv.DEVELOPMENT,
+  isTest: raw.NODE_ENV === NodeEnv.TEST,
 } as const;
 
 export type Env = typeof env;

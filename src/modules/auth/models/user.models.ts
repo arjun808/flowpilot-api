@@ -1,4 +1,5 @@
 import { Schema, model, InferSchemaType } from 'mongoose';
+import { UserRole } from '../../../types/enums';
 
 const userSchema = new Schema(
   {
@@ -26,8 +27,8 @@ passwordResetExpiresAt: {
 },
     role: {
       type: String,
-      enum: ['user', 'admin'],
-      default: 'user',
+      enum: Object.values(UserRole),
+      default: UserRole.USER,
     },
   },
   { timestamps: true }

@@ -6,8 +6,9 @@ import { env } from '../config/env';
 import { UnauthorizedError } from '../errors/api-error';
 import { SessionModel } from '../modules/auth/models/session.model';
 import { UserModel } from '../modules/auth/models/user.models';
+import { UserRole } from '../types/enums';
 
-export const authenticate: RequestHandler = async (req, res, next) => {
+export const authenticate: RequestHandler = async (req, _res, next) => {
   try {
     const token = req.headers.authorization
       ?.match(/^Bearer\s+(\S+)$/i)?.[1];
@@ -49,7 +50,7 @@ export const authenticate: RequestHandler = async (req, res, next) => {
 
     const user = await UserModel.findById(payload.sub);
 
-    if (!user || (user.role !== 'user' && user.role !== 'admin')) {
+    if (!user || (user.role !== UserRole.USER && user.role !== UserRole.ADMIN)) {
       throw new UnauthorizedError('Invalid user');
     }
 

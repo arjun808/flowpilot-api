@@ -1,3 +1,5 @@
+import type { UserRole } from './enums';
+
 declare global {
   namespace Express {
     interface Request {
@@ -5,7 +7,7 @@ declare global {
       auth?: {
         userId: string;
         sessionId: string;
-        role: 'user' | 'admin';
+        role: UserRole;
       };
     }
   }

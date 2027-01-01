@@ -3,11 +3,10 @@ import {
   ForbiddenError,
   UnauthorizedError,
 } from '../errors/api-error';
+import type { UserRole } from '../types/enums';
 
-type Role = 'user' | 'admin';
-
-export function authorize(...allowedRoles: Role[]): RequestHandler {
-  return (req, res, next) => {
+export function authorize(...allowedRoles: UserRole[]): RequestHandler {
+  return (req, _res, next) => {
     if (!req.auth) {
       return next(new UnauthorizedError('Authentication required'));
     }

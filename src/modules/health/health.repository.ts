@@ -1,4 +1,5 @@
-import { type DatabaseStatus, getDatabaseStatus } from '../../config/database';
+import { getDatabaseStatus } from '../../config/database';
+import type { DatabaseStatus } from '../../types/enums';
 
 export interface HealthRepository {
   getDatabaseStatus(): DatabaseStatus;

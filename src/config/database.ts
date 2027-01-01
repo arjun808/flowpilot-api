@@ -1,14 +1,15 @@
 import mongoose from 'mongoose';
+import { DatabaseStatus } from '../types/enums';
 import { env } from './env';
 import { logger } from './logger';
 
-export type DatabaseStatus = 'disconnected' | 'connected' | 'connecting' | 'disconnecting';
+export { DatabaseStatus };
 
 const READY_STATE_MAP: Record<number, DatabaseStatus> = {
-  0: 'disconnected',
-  1: 'connected',
-  2: 'connecting',
-  3: 'disconnecting',
+  0: DatabaseStatus.DISCONNECTED,
+  1: DatabaseStatus.CONNECTED,
+  2: DatabaseStatus.CONNECTING,
+  3: DatabaseStatus.DISCONNECTING,
 };
 
 let listenersRegistered = false;
@@ -55,5 +56,5 @@ export async function disconnectDatabase(): Promise<void> {
 }
 
 export function getDatabaseStatus(): DatabaseStatus {
-  return READY_STATE_MAP[mongoose.connection.readyState] ?? 'disconnected';
+  return READY_STATE_MAP[mongoose.connection.readyState] ?? DatabaseStatus.DISCONNECTED;
 }
