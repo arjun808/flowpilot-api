@@ -5,12 +5,13 @@ const reportSchema = z.object({
     .array(
       z.object({
         statusCode: z.number(),
-        performance: z.object({ responseTimeMs: z.number() }),
+        performance: z.object({ responseTimeMs: z.number(), pageSizeBytes: z.number().optional() }),
         security: z.object({ https: z.boolean() }),
         seo: z.object({
           title: z.string(),
           description: z.string(),
           h1Count: z.number(),
+          headingCount: z.number().optional(),
           hasCanonical: z.boolean(),
           hasStructuredData: z.boolean(),
         }),
@@ -39,6 +40,7 @@ export function sanitizeAuditReport(report: unknown) {
         titleLength: page.seo.title.length,
         descriptionLength: page.seo.description.length,
         h1Count: page.seo.h1Count,
+        headingCount: page.seo.headingCount,
         hasCanonical: page.seo.hasCanonical,
         hasStructuredData: page.seo.hasStructuredData,
       },

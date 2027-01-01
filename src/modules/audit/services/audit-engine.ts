@@ -1,3 +1,4 @@
+import { scoreAudit } from '../utils/score';
 import { safeFetch } from '../../website/utils/safe-fatch';
 import { crawlWebsite } from '../utils/crawler';
 import { analyzePage } from '../utils/page-analyzer';
@@ -37,26 +38,18 @@ export async function runWebsiteAudit(url: string) {
     checkFile(origin, '/sitemap.xml', check),
   ]);
 
-  const checks = results.flatMap((page) => [
-    page.security.https,
-    page.performance.responseTimeMs <= 2000,
-    page.seo.title.length > 0,
-    page.seo.description.length > 0,
-    page.seo.h1Count === 1,
-    page.seo.hasCanonical,
-    page.seo.hasStructuredData,
-    page.accessibility.imagesWithoutAlt === 0,
-    page.accessibility.unlabeledInputs === 0,
-    page.accessibility.hasLanguage,
-  ]);
-
-  checks.push(robots.available, sitemap.available, failedLinks.length === 0);
-
-  const score = Math.round((checks.filter(Boolean).length / checks.length) * 100);
-
+  const { score, categoryScores, issues } = scoreAudit(
+    results,
+    robots.available,
+    sitemap.available,
+    failedLinks.length,
+  );
   return {
     score,
     report: {
+      score,
+      categoryScores,
+      issues,
       auditedAt: new Date().toISOString(),
       websiteUrl: homepage.url,
       totalPages: results.length,

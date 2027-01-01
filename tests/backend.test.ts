@@ -1,3 +1,7 @@
+import { recommendationTask } from '../src/trigger/recommendation.task';
+import { reconcileRecommendations } from '../src/modules/audit/services/recommendation-queue';
+import { createPasswordResetToken } from '../src/modules/auth/service/auth.service';
+import { scheduleDueAudits } from '../src/modules/audit/services/audit-scheduler';
 import { crawlWebsite } from '../src/modules/audit/utils/crawler';
 import request from 'supertest';
 import mongoose from 'mongoose';
@@ -237,11 +241,13 @@ test('AI failure preserves the report and releases the lease for a cached retry'
   });
   const generate = jest.mocked(generateRecommendations);
   generate
-    .mockRejectedValueOnce(new Error('service unavailable'))
+    .mockRejectedValueOnce(Object.assign(new Error('private-provider-message'), { status: 429 }))
     .mockResolvedValueOnce({ summary: 'ok', recommendations: [] });
   const post = () =>
     api.post('/api/v1/audits/' + audit._id + '/recommendations').set('Authorization', token);
-  await post().expect(502);
+  const failure = await post().expect(429);
+  expect(failure.body.error.code).toBe('AI_RATE_LIMITED');
+  expect(failure.text).not.toContain('private-provider-message');
   expect((await AuditModel.findById(audit._id))?.toObject()).toMatchObject({
     report,
     status: 'completed',
@@ -250,4 +256,291 @@ test('AI failure preserves the report and releases the lease for a cached retry'
   await post().expect(200);
   await post().expect(200);
   expect(generate).toHaveBeenCalledTimes(2);
+});
+test('only admins may change regular accounts with an explicit boolean', async () => {
+  const path = '/api/v1/admin/users/' + userId + '/status';
+  await api.patch(path).send({ disabled: true }).expect(401);
+  await api.patch(path).set('Authorization', token).send({ disabled: true }).expect(403);
+  await UserModel.updateOne({ _id: userId }, { role: 'admin' });
+  await api.patch(path).set('Authorization', token).send({ disabled: true }).expect(403);
+  await api.patch(path).set('Authorization', token).send({ disabled: 'false' }).expect(400);
+  await api
+    .patch(path)
+    .set('Authorization', token)
+    .send({ disabled: false, role: 'admin' })
+    .expect(400);
+  await api
+    .patch('/api/v1/admin/users/' + new mongoose.Types.ObjectId() + '/status')
+    .set('Authorization', token)
+    .send({ disabled: true })
+    .expect(404);
+});
+test('suspension revokes every session and reset link, preserves history and blocks scheduling until enabled', async () => {
+  await UserModel.updateOne({ _id: userId }, { role: 'admin' });
+  const member = { email: 'member@example.com', password: 'member-password' };
+  await api
+    .post(auth + '/register')
+    .send({ ...member, name: 'Member' })
+    .expect(201);
+  const user = await UserModel.findOne({ email: member.email }).orFail();
+  const owner = String(user._id);
+  const login = () => api.post(auth + '/login').send(member);
+  const first = await login().expect(200);
+  const second = await login().expect(200);
+  const oldCookie = String(first.headers['set-cookie']).split(';')[0] ?? '';
+  const access = (t: string) => api.get(auth + '/me').set('Authorization', 'Bearer ' + t);
+  const reset = await createPasswordResetToken(member.email);
+  expect(reset).toBeTruthy();
+  const web = await site(owner);
+  const scheduled = { userId: owner, websiteId: web._id };
+  const pending = await AuditModel.create({ ...scheduled, scheduledAt: new Date(1) });
+  const history = await AuditModel.create({
+    ...scheduled,
+    scheduledAt: new Date(0),
+    status: 'completed',
+    score: 94,
+  });
+  const toggle = (disabled: boolean) =>
+    api
+      .patch('/api/v1/admin/users/' + owner + '/status')
+      .set('Authorization', token)
+      .send({ disabled })
+      .expect(200);
+  const suspended = await toggle(true);
+  expect(suspended.body.data.disabledAt).toBeTruthy();
+  expect((await toggle(true)).body.data).toEqual(suspended.body.data);
+  await login().expect(403);
+  await access(first.body.data.accessToken).expect(401);
+  await api
+    .post(auth + '/refresh')
+    .set('Cookie', oldCookie)
+    .expect(401);
+  expect(await createPasswordResetToken(member.email)).toBeNull();
+  expect((await AuditModel.findById(pending._id))?.status).toBe('failed');
+  await scheduleDueAudits();
+  expect(await AuditModel.countDocuments({ userId: owner })).toBe(2);
+  await toggle(false);
+  await access(second.body.data.accessToken).expect(401);
+  await api
+    .post(auth + '/refresh')
+    .set('Cookie', oldCookie)
+    .expect(401);
+  await api
+    .post(auth + '/reset-password')
+    .send({ token: reset?.token, newPassword: 'NewPassword123' })
+    .expect(401);
+  await login().expect(200);
+  await scheduleDueAudits();
+  expect(await AuditModel.countDocuments({ userId: owner, status: 'pending' })).toBe(1);
+  expect((await AuditModel.findById(history._id))?.score).toBe(94);
+});
+
+test('edit requires ownership and rejects empty, invalid or privileged fields before fetching', async () => {
+  const probe = jest.spyOn(network, 'safeFetch').mockRejectedValue(new Error('unsafe'));
+  const path = sites + '/' + (await site())._id;
+  await api.patch(path).send({ name: 'New' }).expect(401);
+  const other = await site(String(new mongoose.Types.ObjectId()));
+  await api
+    .patch(sites + '/' + other._id)
+    .set('Authorization', token)
+    .send({ url: 'https://other.example.org' })
+    .expect(404);
+  for (const body of [
+    {},
+    { name: ' ' },
+    { url: 'file:///data' },
+    { url: 'https://name:pw@example.org' },
+    { name: 'New', status: 'active' },
+    { nextAuditAt: new Date() },
+    { userId },
+  ]) {
+    await api.patch(path).set('Authorization', token).send(body).expect(400);
+  }
+  expect(probe).not.toHaveBeenCalled();
+  await api
+    .patch(path)
+    .set('Authorization', token)
+    .send({ name: 'New', url: 'http://127.0.0.1' })
+    .expect(400);
+  expect(probe).toHaveBeenCalledWith('http://127.0.0.1');
+  expect((await WebsiteModel.findOne({ userId }))?.name).toBe('Example');
+});
+test('editing a paused site preserves its schedule, history and plan slots', async () => {
+  const web = await site();
+  web.status = 'paused';
+  web.nextAuditAt = new Date(Date.now() + 86400000);
+  await web.save();
+  await site(userId, 'https://other.example.org');
+  const audit = await AuditModel.create({
+    websiteId: web._id,
+    userId,
+    scheduledAt: new Date(),
+    status: 'completed',
+    report: { websiteUrl: web.url },
+  });
+  const patch = (body: object) =>
+    api
+      .patch(sites + '/' + web._id)
+      .set('Authorization', token)
+      .send(body);
+  const probe = jest.spyOn(network, 'safeFetch').mockImplementation(async (url) => ({
+    statusCode: 200,
+    body: '',
+    headers: {},
+    finalUrl: url,
+    responseTimeMs: 1,
+  }));
+  await patch({ name: '  Renamed ' }).expect(200);
+  expect(probe).not.toHaveBeenCalled();
+  await patch({ url: 'https://other.example.org/path' }).expect(409);
+  const res = await patch({ url: 'https://New.example.org/path?x=1' }).expect(200);
+  expect(probe).toHaveBeenCalledWith('https://new.example.org');
+  expect(res.body.data).toMatchObject({
+    _id: String(web._id),
+    name: 'Renamed',
+    url: 'https://new.example.org',
+    status: 'paused',
+    nextAuditAt: web.nextAuditAt.toISOString(),
+  });
+  expect((await AuditModel.findById(audit._id))?.report?.websiteUrl).toBe(web.url);
+});
+test.each(['pending', 'running'])(
+  'URL cannot redirect a %s audit when it starts during validation',
+  async (status) => {
+    const web = await site();
+    jest.spyOn(network, 'safeFetch').mockImplementation(async (url) => {
+      await AuditModel.create({ websiteId: web._id, userId, status, scheduledAt: new Date() });
+      return { statusCode: 200, body: '', headers: {}, finalUrl: url, responseTimeMs: 1 };
+    });
+    const patch = (body: object) =>
+      api
+        .patch(sites + '/' + web._id)
+        .set('Authorization', token)
+        .send(body);
+    await patch({ url: 'https://new.example.org' }).expect(409);
+    const res = await patch({ name: 'Renamed' }).expect(200);
+    expect(res.body.data.url).toBe(web.url);
+  },
+);
+async function runFixture(paid: boolean) {
+  if (paid)
+    await SubscriptionModel.updateOne(
+      { userId },
+      { plan: 'pro', currentPeriodEnd: new Date(Date.now() + 600000) },
+    );
+  const website = await site();
+  const audit = await AuditModel.create({
+    websiteId: website._id,
+    userId,
+    scheduledAt: new Date(),
+  });
+  const html =
+    '<html lang="en"><title>résumé</title><h1>Headline</h1><h2>Part</h2><img src="/image"></html>';
+  const fetch = jest.spyOn(network, 'safeFetch').mockImplementation(async (url, check) => {
+    await check?.(new URL(url));
+    return {
+      statusCode: 200,
+      finalUrl: url,
+      body: url.endsWith('robots.txt')
+        ? 'User-agent: *'
+        : url.endsWith('sitemap.xml')
+          ? '<urlset/>'
+          : html,
+      headers: {},
+      responseTimeMs: 2200,
+    };
+  });
+  const payload = { auditId: String(audit._id) };
+  await Reflect.get(auditTask, 'run')(payload, {
+    ctx: { run: { id: 'local' }, attempt: { number: 1 } },
+  });
+  return {
+    payload,
+    website,
+    fetch,
+    html,
+    job: () => Reflect.get(recommendationTask, 'run')(payload),
+    saved: () => AuditModel.findById(audit._id).orFail(),
+  };
+}
+test('scores use measured checks, count UTF-8 bytes, filter by site and skip free AI', async () => {
+  const { saved, html, website, job } = await runFixture(false);
+  const audit = await saved();
+  expect(audit.status).toBe('completed');
+  expect(audit.aiStatus).toBe('skipped');
+  expect(audit.report).toMatchObject({
+    score: 62,
+    categoryScores: { security: 100, performance: 0, seo: 63, accessibility: 67 },
+    pages: [{ performance: { pageSizeBytes: Buffer.byteLength(html) }, seo: { headingCount: 2 } }],
+  });
+  expect(audit.report?.issues).toHaveLength(5);
+  expect(audit.report?.issues).toContainEqual(
+    expect.objectContaining({ code: 'ALT', category: 'accessibility' }),
+  );
+  await job();
+  expect(generateRecommendations).not.toHaveBeenCalled();
+  expect(tasks.trigger).not.toHaveBeenCalled();
+  await AuditModel.create({
+    websiteId: website._id,
+    userId: new mongoose.Types.ObjectId(),
+    scheduledAt: new Date(0),
+    status: 'completed',
+  });
+  await AuditModel.create({
+    websiteId: new mongoose.Types.ObjectId(),
+    userId,
+    scheduledAt: new Date(1),
+    status: 'completed',
+  });
+  const list = await api
+    .get('/api/v1/audits?websiteId=' + website._id)
+    .set('Authorization', token)
+    .expect(200);
+  expect(list.body.data).toHaveLength(1);
+  await api.get('/api/v1/audits?websiteId=bad').set('Authorization', token).expect(400);
+});
+test('paid automatic recommendations retry independently and use only sanitized metrics', async () => {
+  const { saved, job, payload, fetch } = await runFixture(true);
+  expect(tasks.trigger).toHaveBeenCalledWith(
+    'audit-recommendations',
+    payload,
+    expect.objectContaining({ idempotencyKey: 'recommendations-' + payload.auditId }),
+  );
+  const before = await saved();
+  fetch.mockClear();
+  const ai = jest.mocked(generateRecommendations);
+  ai.mockRejectedValueOnce({ status: 429 }).mockResolvedValueOnce({
+    summary: 'Check labels',
+    recommendations: [],
+  });
+  await expect(job()).rejects.toThrow('AI_RATE_LIMITED');
+  expect((await saved()).status).toBe('completed');
+  await job();
+  await job();
+  expect(ai).toHaveBeenCalledTimes(2);
+  expect(JSON.stringify(ai.mock.calls[0])).not.toMatch(/résumé|example.org|Headline/);
+  expect(fetch).not.toHaveBeenCalled();
+  const after = await saved();
+  expect(after.report).toEqual(before.report);
+  expect(after.aiStatus).toBe('completed');
+  expect(after.aiRecommendations?.summary).toBe('Check labels');
+});
+test('cron recovers an undispatched AI task and a downgrade blocks generation', async () => {
+  jest.mocked(tasks.trigger).mockRejectedValueOnce(new Error('offline'));
+  const { job, saved } = await runFixture(true);
+  await reconcileRecommendations();
+  expect(tasks.trigger).toHaveBeenCalledTimes(2);
+  await downgradeToFree(userId);
+  await job();
+  expect(generateRecommendations).not.toHaveBeenCalled();
+  expect((await saved()).aiStatus).toBe('skipped');
+});
+test('terminal recommendation failure leaves the completed report available for manual retry', async () => {
+  const { saved, job } = await runFixture(true);
+  jest.mocked(generateRecommendations).mockRejectedValueOnce({ status: 403 });
+  await job();
+  const result = await saved();
+  expect(result.status).toBe('completed');
+  expect(result.aiStatus).toBe('failed');
+  expect(result.report).toBeTruthy();
 });

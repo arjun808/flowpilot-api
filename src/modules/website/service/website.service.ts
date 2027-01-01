@@ -1,9 +1,22 @@
+import { AuditModel } from '../../audit/models/audit.models';
 import { withPlan, checkCapacity } from '../utils/enforce-website-limit';
 import { WebsiteModel } from '../models/website.model';
-import type { CreateWebsiteInput } from '../schemas/website.schema';
+import type { CreateWebsiteInput, EditWebsiteInput } from '../schemas/website.schema';
 import { getSubscription } from '../../subscription/service/subscription.service';
 import { BadRequestError, ConflictError, NotFoundError } from '../../../errors/api-error';
 import { safeFetch } from '../utils/safe-fatch';
+
+async function checkReachable(url: string) {
+  try {
+    const response = await safeFetch(url);
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw new Error('Website unavailable');
+    }
+  } catch {
+    throw new BadRequestError('Website URL is unsafe or unreachable');
+  }
+}
 
 export async function createWebsite(userId: string, input: CreateWebsiteInput) {
   const current = await getSubscription(userId);
@@ -13,15 +26,7 @@ export async function createWebsite(userId: string, input: CreateWebsiteInput) {
     throw new ConflictError('Website limit reached. Upgrade your plan.');
   }
 
-  try {
-    const response = await safeFetch(input.url);
-
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw new Error('Website unavailable');
-    }
-  } catch {
-    throw new BadRequestError('Website URL is unsafe or unreachable');
-  }
+  await checkReachable(input.url);
 
   return withPlan(userId, async (session, limits) => {
     await checkCapacity(userId, limits, session);
@@ -57,4 +62,35 @@ export function changeWebsite(
 
 export async function listWebsites(userId: string) {
   return WebsiteModel.find({ userId }).sort({ createdAt: -1 }).lean();
+}
+
+export async function editWebsite(userId: string, websiteId: string, input: EditWebsiteInput) {
+  const filter = { _id: websiteId, userId };
+  const original = await WebsiteModel.findOne(filter).select('name url').lean();
+  if (!original) throw new NotFoundError('Website not found');
+  // Keep network I/O outside the transaction and never probe for another owner.
+  if (input.url !== undefined && input.url !== original.url) await checkReachable(input.url);
+  return withPlan(userId, async (session) => {
+    const site = await WebsiteModel.findOne(filter).session(session);
+    if (!site) throw new NotFoundError('Website not found');
+    if (
+      (input.url !== undefined && site.url !== original.url) ||
+      (input.name !== undefined && site.name !== original.name)
+    ) {
+      throw new ConflictError('Website changed during editing. Refresh and try again.');
+    }
+    if (input.url !== undefined && input.url !== site.url) {
+      // A queued worker reads its target from the site when it claims the audit.
+      if (
+        await AuditModel.exists({ websiteId, status: { $in: ['pending', 'running'] } }).session(
+          session,
+        )
+      ) {
+        throw new ConflictError('Wait for the current audit to finish before changing the URL.');
+      }
+      site.url = input.url;
+    }
+    if (input.name !== undefined) site.name = input.name;
+    return site.save({ session });
+  });
 }

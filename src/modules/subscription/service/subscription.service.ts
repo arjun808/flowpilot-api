@@ -1,3 +1,5 @@
+import { BadRequestError } from '../../../errors/api-error';
+import { logger } from '../../../config/logger';
 import mongoose, { Types } from 'mongoose';
 import { PLANS } from '../config/plans';
 import { PlanType, SubscriptionStatus } from '../../../types/enums';
@@ -39,6 +41,12 @@ export async function createPaymentOrder(userId: string, plan: PlanType.PRO | Pl
   const amount = PLANS[plan].priceInPaise;
   const paymentId = new Types.ObjectId();
 
+  // Allocate before contacting Razorpay so a concurrent cancellation fences this order.
+  const { checkoutRevision } = await SubscriptionModel.findOneAndUpdate(
+    { userId },
+    { $inc: { checkoutRevision: 1 } },
+    { upsert: true, new: true },
+  );
   const order = await razorpay.orders.create({
     amount,
     currency: 'INR',
@@ -47,6 +55,7 @@ export async function createPaymentOrder(userId: string, plan: PlanType.PRO | Pl
 
   await PaymentModel.create({
     _id: paymentId,
+    checkoutRevision,
     userId,
     plan,
     amount,
@@ -63,30 +72,54 @@ export async function createPaymentOrder(userId: string, plan: PlanType.PRO | Pl
   };
 }
 
-export async function handleCapturedPayment(data: {
+interface PaymentEvent {
   orderId: string;
   paymentId: string;
   amount: number;
   currency: string;
-}) {
+}
+
+function validateAmount(payment: { amount: number; currency: string }, data: PaymentEvent) {
+  if (payment.amount !== data.amount || payment.currency !== data.currency)
+    throw new BadRequestError('Payment amount or currency mismatch', 'PAYMENT_MISMATCH');
+}
+
+// A single order may have failed attempts followed by a successful retry.
+export async function handleFailedPayment(data: PaymentEvent) {
+  const payment = await PaymentModel.findOne({ razorpayOrderId: data.orderId });
+  if (!payment) return;
+  validateAmount(payment, data);
+  await PaymentModel.updateOne(
+    { _id: payment._id, status: { $ne: 'paid' }, lastFailedPaymentId: { $ne: data.paymentId } },
+    { $set: { status: 'failed', lastFailedPaymentId: data.paymentId } },
+  );
+}
+
+export async function handleCapturedPayment(data: PaymentEvent) {
   const session = await mongoose.startSession();
 
   try {
-    await session.withTransaction(async () => {
+    const review = await session.withTransaction(async () => {
       const payment = await PaymentModel.findOne({
         razorpayOrderId: data.orderId,
       }).session(session);
 
       if (!payment) return;
 
-      if (payment.amount !== data.amount || payment.currency !== data.currency) {
-        throw new Error('Payment amount or currency mismatch');
-      }
+      validateAmount(payment, data);
 
       if (payment.status === 'paid') return;
 
       payment.status = 'paid';
       payment.razorpayPaymentId = data.paymentId;
+      const current = await SubscriptionModel.findOne({ userId: payment.userId }).session(session);
+      // Pre-migration orders have revision zero. Never restore a cancelled or superseded plan.
+      const revision = payment.checkoutRevision ?? 0;
+      if (current?.appliedRevision != null && current.appliedRevision > revision) {
+        payment.needsReview = true;
+        await payment.save({ session });
+        return true;
+      }
       await payment.save({ session });
 
       const now = new Date();
@@ -97,6 +130,8 @@ export async function handleCapturedPayment(data: {
         {
           $set: {
             plan: payment.plan,
+            appliedRevision: revision,
+            cancelledAt: null,
             status: SubscriptionStatus.ACTIVE,
             currentPeriodStart: now,
             currentPeriodEnd: expiresAt,
@@ -107,6 +142,8 @@ export async function handleCapturedPayment(data: {
 
       await enforceWebsiteLimit(String(payment.userId), PLANS[payment.plan], session);
     });
+    if (review)
+      logger.warn({ orderId: data.orderId }, 'Superseded capture requires payment review');
   } finally {
     await session.endSession();
   }
@@ -119,18 +156,20 @@ export async function downgradeToFree(userId: string) {
     await session.withTransaction(async () => {
       const now = new Date();
 
-      await SubscriptionModel.findOneAndUpdate(
+      const subscription = await SubscriptionModel.findOneAndUpdate(
         { userId },
-        {
-          $set: {
-            plan: PlanType.FREE,
-            status: SubscriptionStatus.ACTIVE,
-            currentPeriodStart: now,
-            currentPeriodEnd: null,
-          },
-        },
+        { $inc: { checkoutRevision: 1 } },
         { session, upsert: true, new: true },
       );
+      subscription.appliedRevision = subscription.checkoutRevision;
+      if (subscription.plan !== PlanType.FREE) {
+        subscription.cancelledAt = now;
+        subscription.currentPeriodStart = now;
+      }
+      subscription.plan = PlanType.FREE;
+      subscription.status = SubscriptionStatus.ACTIVE;
+      subscription.currentPeriodEnd = null;
+      await subscription.save({ session });
 
       await enforceWebsiteLimit(userId, PLANS.free, session);
     });

@@ -1,3 +1,4 @@
+import { setAccountDisabled } from './account.service';
 import { Router } from 'express';
 import { z } from 'zod';
 import type { Model } from 'mongoose';
@@ -36,7 +37,21 @@ function list<T>(path: string, model: Model<T>, fields: string) {
   });
 }
 const auditFields = 'websiteId userId status scheduledAt startedAt completedAt attempts score';
-list('/users', UserModel, 'name email role createdAt');
+list('/users', UserModel, 'name email role createdAt disabledAt');
+const accountStatus = z.object({ disabled: z.boolean() }).strict();
+router.patch('/users/:userId/status', async (req, res, next) => {
+  try {
+    const id = z
+      .string()
+      .regex(/^[a-f0-9]{24}$/i)
+      .parse(req.params.userId);
+    const { disabled } = accountStatus.parse(req.body);
+    const data = await setAccountDisabled(id, disabled);
+    res.json({ success: true, data });
+  } catch (error) {
+    next(error);
+  }
+});
 list('/subscriptions', SubscriptionModel, 'userId plan status currentPeriodStart currentPeriodEnd');
 list('/audits', AuditModel, auditFields);
 router.get('/stats', async (_req, res, next) => {

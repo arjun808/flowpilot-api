@@ -7,7 +7,13 @@ import { getOrGenerateRecommendations } from '../services/recommendation.service
 export const listAuditsController: RequestHandler = async (req, res, next) => {
   try {
     if (!req.auth) throw new UnauthorizedError('Unauthorized');
-    const audits = await listAudits(req.auth.userId);
+    const { websiteId } = req.query;
+    if (
+      websiteId !== undefined &&
+      (typeof websiteId !== 'string' || !isObjectIdOrHexString(websiteId))
+    )
+      throw new BadRequestError('Invalid website ID');
+    const audits = await listAudits(req.auth.userId, websiteId);
     res.json({ success: true, data: audits });
   } catch (error) {
     next(error);

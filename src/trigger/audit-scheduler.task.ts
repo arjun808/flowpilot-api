@@ -1,3 +1,4 @@
+import { reconcileRecommendations } from '../modules/audit/services/recommendation-queue';
 import { schedules } from '@trigger.dev/sdk';
 import { connectDB } from './audit.task';
 import { AuditModel } from '../modules/audit/models/audit.models';
@@ -41,6 +42,7 @@ export const auditSchedulerTask = schedules.task({
     let dispatched = 0;
     for (const audit of audits)
       if (await dispatchAudit(String(audit._id), audit.priority)) dispatched++;
+    await reconcileRecommendations();
     return { dispatched };
   },
 });

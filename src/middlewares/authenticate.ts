@@ -10,8 +10,7 @@ import { UserRole } from '../types/enums';
 
 export const authenticate: RequestHandler = async (req, _res, next) => {
   try {
-    const token = req.headers.authorization
-      ?.match(/^Bearer\s+(\S+)$/i)?.[1];
+    const token = req.headers.authorization?.match(/^Bearer\s+(\S+)$/i)?.[1];
 
     if (!token) {
       throw new UnauthorizedError('Access token required');
@@ -50,7 +49,7 @@ export const authenticate: RequestHandler = async (req, _res, next) => {
 
     const user = await UserModel.findById(payload.sub);
 
-    if (!user || (user.role !== UserRole.USER && user.role !== UserRole.ADMIN)) {
+    if (!user || user.disabledAt || (user.role !== UserRole.USER && user.role !== UserRole.ADMIN)) {
       throw new UnauthorizedError('Invalid user');
     }
 

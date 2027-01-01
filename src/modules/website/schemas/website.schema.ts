@@ -18,3 +18,12 @@ export const createWebsiteSchema = z.object({
 });
 
 export type CreateWebsiteInput = z.infer<typeof createWebsiteSchema>;
+
+export const editWebsiteSchema = createWebsiteSchema
+  .partial()
+  .strict()
+  .refine(
+    (value) => value.name !== undefined || value.url !== undefined,
+    'Provide a website name or URL',
+  );
+export type EditWebsiteInput = z.infer<typeof editWebsiteSchema>;

@@ -1,3 +1,4 @@
+import { UserModel } from '../../auth/models/user.models';
 import { tasks, idempotencyKeys } from '@trigger.dev/sdk';
 import { WebsiteModel } from '../../website/models/website.model';
 import { withPlan, reconcileExpired } from '../../website/utils/enforce-website-limit';
@@ -6,6 +7,8 @@ import { NotFoundError, ConflictError } from '../../../errors/api-error';
 
 export function queueAudit(userId: string, websiteId: string) {
   return withPlan(userId, async (session, limits) => {
+    if (!(await UserModel.exists({ _id: userId, disabledAt: null }).session(session)))
+      throw new ConflictError('Account unavailable');
     const site = await WebsiteModel.findOne({ _id: websiteId, userId }).session(session);
     if (!site) throw new NotFoundError('Website not found');
     const now = new Date();
@@ -72,6 +75,16 @@ export async function scheduleDueAudits() {
       },
     },
     { $match: { 'busy.0': { $exists: false } } },
+    {
+      $lookup: {
+        from: UserModel.collection.name,
+        localField: 'userId',
+        foreignField: '_id',
+        pipeline: [{ $match: { disabledAt: null } }, { $project: { _id: 1 } }],
+        as: 'owner',
+      },
+    },
+    { $match: { 'owner.0': { $exists: true } } },
     { $limit: 25 },
   ]);
 

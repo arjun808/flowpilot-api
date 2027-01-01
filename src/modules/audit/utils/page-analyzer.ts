@@ -47,6 +47,7 @@ export function analyzePage(page: Page) {
     statusCode: page.statusCode,
     performance: {
       responseTimeMs: page.responseTimeMs,
+      pageSizeBytes: page.bodyBytes ?? Buffer.byteLength(page.body),
     },
     security: {
       https: new URL(page.finalUrl).protocol === 'https:',
@@ -55,6 +56,7 @@ export function analyzePage(page: Page) {
       title,
       description,
       h1Count: $('h1').length,
+      headingCount: $('h1,h2,h3,h4,h5,h6').length,
       hasCanonical: !!$('link[rel="canonical"]').attr('href'),
       hasStructuredData,
     },

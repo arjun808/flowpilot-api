@@ -1,3 +1,5 @@
+import { dispatchRecommendations } from '../modules/audit/services/recommendation-queue';
+import { UserModel } from '../modules/auth/models/user.models';
 import { withPlan } from '../modules/website/utils/enforce-website-limit';
 import { task } from '@trigger.dev/sdk';
 import mongoose from 'mongoose';
@@ -30,7 +32,7 @@ export const auditTask = task({
 
     const candidate = await AuditModel.findById(payload.auditId).select('userId');
     if (!candidate) return { skipped: true };
-    const claim = await withPlan(String(candidate.userId), async (session) => {
+    const claim = await withPlan(String(candidate.userId), async (session, limits) => {
       const audit = await AuditModel.findOneAndUpdate(
         {
           _id: payload.auditId,
@@ -59,7 +61,10 @@ export const auditTask = task({
         status: 'active',
       }).session(session);
 
-      if (!website) {
+      const enabled = await UserModel.exists({ _id: audit.userId, disabledAt: null }).session(
+        session,
+      );
+      if (!website || !enabled) {
         await AuditModel.updateOne(
           { _id: audit._id, triggerRunId: ctx.run.id },
           {
@@ -67,14 +72,14 @@ export const auditTask = task({
               status: 'failed',
               completedAt: new Date(),
               leaseExpiresAt: null,
-              error: 'Website inactive or removed',
+              error: enabled ? 'Website inactive or removed' : 'Account unavailable',
             },
           },
           { session },
         );
         return null;
       }
-      return { website, audit };
+      return { website, audit, aiEnabled: limits.aiEnabled };
     });
     if (!claim) return { skipped: true };
     const { website, audit } = claim;
@@ -90,18 +95,21 @@ export const auditTask = task({
           leaseExpiresAt: null,
           score: result.score,
           report: result.report,
+          aiStatus: claim.aiEnabled ? 'pending' : 'skipped',
+          nextAttemptAt: new Date(),
           error: null,
         },
       },
     );
 
+    if (saved.modifiedCount && claim.aiEnabled) await dispatchRecommendations(payload.auditId);
     if (saved.modifiedCount)
       await WebsiteModel.updateOne({ _id: website._id }, { $max: { lastAuditAt: new Date() } });
 
     return { auditId: payload.auditId, score: result.score };
   },
 
-  onFailure: async ({ payload, ctx }) => {
+  onFailure: async ({ payload, ctx, error }) => {
     await connectDB();
     await AuditModel.updateOne(
       { _id: payload.auditId, status: 'running', triggerRunId: ctx.run.id },
@@ -110,9 +118,26 @@ export const auditTask = task({
           status: 'failed',
           completedAt: new Date(),
           leaseExpiresAt: null,
-          error: 'Audit failed after retries',
+          error: failureReason(error),
         },
       },
     );
   },
 });
+
+function failureReason(error: unknown) {
+  const reason = error instanceof Error ? error.message : '';
+  if (
+    [
+      'Blocked by robots.txt',
+      'Cannot verify robots policy',
+      'Website request timed out',
+      'Response exceeds 1 MB',
+      'Homepage is not reachable',
+      'Invalid or excessive redirects',
+      'Private or unsafe IP address blocked',
+    ].includes(reason)
+  )
+    return reason;
+  return 'Audit failed after retries. Check availability, TLS and crawl permissions.';
+}

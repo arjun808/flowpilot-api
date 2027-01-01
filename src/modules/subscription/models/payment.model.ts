@@ -9,6 +9,9 @@ export interface IPayment {
   currency: string;
   razorpayOrderId: string;
   razorpayPaymentId?: string;
+  checkoutRevision?: number;
+  lastFailedPaymentId?: string;
+  needsReview?: boolean;
   status: 'pending' | 'paid' | 'failed';
 }
 
@@ -37,16 +40,16 @@ const paymentSchema = new Schema<IPayment>(
       unique: true,
       sparse: true,
     },
+    checkoutRevision: Number,
+    lastFailedPaymentId: String,
+    needsReview: Boolean,
     status: {
       type: String,
       enum: ['pending', 'paid', 'failed'],
       default: 'pending',
     },
   },
-  { timestamps: true }
+  { timestamps: true },
 );
 
-export const PaymentModel = model<IPayment>(
-  'Payment',
-  paymentSchema
-);
+export const PaymentModel = model<IPayment>('Payment', paymentSchema);

@@ -17,22 +17,24 @@ const userSchema = new Schema(
       required: true,
       select: false,
     },
-   passwordResetTokenHash: {
-  type: String,
-  select: false,
-  index: true,
-},
-passwordResetExpiresAt: {
-  type: Date,
-  select: false,
-},
+    passwordResetTokenHash: {
+      type: String,
+      select: false,
+      index: true,
+    },
+    passwordResetExpiresAt: {
+      type: Date,
+      select: false,
+    },
+    disabledAt: { type: Date, default: null },
+    lastLoginAt: Date,
     role: {
       type: String,
       enum: Object.values(UserRole),
       default: UserRole.USER,
     },
   },
-  { timestamps: true }
+  { timestamps: true },
 );
 
 export type User = InferSchemaType<typeof userSchema>;

@@ -14,6 +14,7 @@ export interface FetchResult {
   finalUrl: string;
   headers: http.IncomingHttpHeaders;
   body: string;
+  bodyBytes?: number;
   responseTimeMs: number;
 }
 
@@ -111,6 +112,7 @@ function requestPage(
       res.on('end', () => {
         resolve({
           ...result,
+          bodyBytes: bytes,
           body: Buffer.concat(chunks).toString('utf8'),
         });
       });
